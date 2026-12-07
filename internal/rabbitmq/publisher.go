@@ -48,9 +48,8 @@ type Options struct {
 	URL        string
 	Exchange   string // "" is the default exchange: RoutingKey is then the queue name
 	RoutingKey string
-	Type       string         // LogDetails.Type
-	TimeZone   *time.Location // zone of the timestamps; nil: UTC
-	HeaderType string         // AMQP header "type": the consumer picks its handler by it ("fuglu")
+	Format     Format // how the message bodies are filled in
+	HeaderType string // AMQP header "type": the consumer picks its handler by it ("fuglu")
 	AppID      string
 	Log        *slog.Logger
 }
@@ -102,8 +101,9 @@ func (p *Publisher) Close() {
 // Publish sends the events and waits until the broker has confirmed all of
 // them. On error some may have been delivered, so a retry can send duplicates.
 func (p *Publisher) Publish(ctx context.Context, events []mailstatus.Event) error {
-	msgs := Group(events, p.opt.Type, p.opt.TimeZone)
+	msgs := Group(events, p.opt.Format)
 	if len(msgs) == 0 {
+		LogUnreferenced(p.opt.Log, events, p.opt.Format)
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, publishTimeout)
@@ -116,12 +116,9 @@ func (p *Publisher) Publish(ctx context.Context, events []mailstatus.Event) erro
 		if err != nil {
 			return fmt.Errorf("encode message: %w", err)
 		}
-		// The AMQP message_id is the euid (the reference header), or a
-		// stable generated ID when the mail has none.
+		// The AMQP message_id is the euid (the reference header); Group
+		// leaves out events without one.
 		msgID := m.Details.EUID
-		if msgID == "" {
-			msgID = m.ID
-		}
 		conf, err := p.pub.PublishWithDeferredConfirmWithContext(ctx, body, []string{p.opt.RoutingKey},
 			rabbitmq.WithPublishOptionsExchange(p.opt.Exchange),
 			rabbitmq.WithPublishOptionsContentType("application/json"),
@@ -166,7 +163,22 @@ func (p *Publisher) Publish(ctx context.Context, events []mailstatus.Event) erro
 		p.opt.Log.Info("published", "routing_key", p.opt.RoutingKey, "euid", d.EUID, "status", d.Status,
 			"to", d.ToEmailIds, "queue_id", d.MetaData["queue_id"])
 	}
+	// Only after success: a failed batch is retried, and would log them again.
+	LogUnreferenced(p.opt.Log, events, p.opt.Format)
 	return nil
+}
+
+// LogUnreferenced logs a warning for each mail and outcome among events that
+// has no euid and so is not published, with what is needed to trace it: why
+// the reference header was missing (e.g. the application did not set it, or
+// header_checks does not log it) can then be fixed later.
+func LogUnreferenced(log *slog.Logger, events []mailstatus.Event, f Format) {
+	for _, m := range Unreferenced(events, f) {
+		d := m.Details
+		log.Warn("not published: no euid", "queue_id", d.MetaData["queue_id"], "message_id", d.MessageID,
+			"from", d.FromEmailId, "to", d.ToEmailIds, "subject", d.Subject,
+			"status", d.Status, "status_description", d.StatusDescription)
+	}
 }
 
 // headers returns the AMQP headers set on every message.

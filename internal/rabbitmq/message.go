@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Yukthi-Systems/Phoenix-MailStatus-Collector/internal/mailstatus"
 )
@@ -83,6 +84,19 @@ type Message struct {
 	Details LogDetails
 }
 
+// Format says how LogDetails are filled in.
+type Format struct {
+	Type     string         // LogDetails.Type
+	TimeZone *time.Location // zone of the timestamps, like Fuglu's records (+05:30); nil: UTC
+
+	// DefaultFrom is the from_email_id when the sender is unknown or is the
+	// null sender <> (bounces and other notifications). It is a placeholder,
+	// so its domain is not added to email_domains.
+	DefaultFrom string
+	// DefaultMessageID is the message_id when the mail had no Message-ID header.
+	DefaultMessageID string
+}
+
 // Group merges per-recipient events into messages.
 //
 // Postfix logs one line per recipient, but LogDetails has one status for a list
@@ -94,8 +108,24 @@ type Message struct {
 // is at-least-once and a replay can merge events differently, so consumers
 // should de-duplicate on these IDs, not on the message.
 //
-// Timestamps are given in zone (nil: UTC), like Fuglu's records (+05:30).
-func Group(events []mailstatus.Event, logType string, zone *time.Location) []Message {
+// Events without a reference ID (the mail had no reference header, so no
+// euid) are left out: they cannot be matched to a mail of the application.
+//
+// Timestamps and placeholders follow f.
+func Group(events []mailstatus.Event, f Format) []Message {
+	return group(events, f, true)
+}
+
+// Unreferenced groups, like Group, the events that Group leaves out because
+// they have no reference ID, so they can be logged for tracing instead.
+func Unreferenced(events []mailstatus.Event, f Format) []Message {
+	return group(events, f, false)
+}
+
+// group merges the events that have a reference ID (referenced) or those
+// that have none (!referenced).
+func group(events []mailstatus.Event, f Format, referenced bool) []Message {
+	zone := f.TimeZone
 	if zone == nil {
 		zone = time.UTC
 	}
@@ -106,12 +136,15 @@ func Group(events []mailstatus.Event, logType string, zone *time.Location) []Mes
 		uids [][]string
 	)
 	for _, e := range events {
+		if (e.ReferenceID != "") != referenced {
+			continue
+		}
 		k := key{e.QueueID, e.Status, e.Remarks, e.ErrorCode}
 		i, ok := index[k]
 		if !ok {
 			i = len(out)
 			index[k] = i
-			out = append(out, Message{Details: newDetails(e, logType, zone)})
+			out = append(out, Message{Details: newDetails(e, f.Type, zone)})
 			uids = append(uids, nil)
 		}
 		d := &out[i].Details
@@ -126,7 +159,7 @@ func Group(events []mailstatus.Event, logType string, zone *time.Location) []Mes
 		}
 		d.MetaData["event_uids"].(map[string]string)[e.UID] = e.To
 		d.MetaData["mx_responses"] = append(d.MetaData["mx_responses"].([]MXResponse), MXResponse{
-			EventUID: e.UID, To: e.To, Relay: e.Relay, DSN: e.DSN, Response: e.Response,
+			EventUID: e.UID, To: e.To, Relay: e.Relay, DSN: e.DSN, Response: safeText(e.Response),
 		})
 		uids[i] = append(uids[i], e.UID)
 	}
@@ -138,6 +171,12 @@ func Group(events []mailstatus.Event, logType string, zone *time.Location) []Mes
 			d.EmailDomains = append(d.EmailDomains, domain)
 		}
 		slices.Sort(d.EmailDomains)
+		if d.FromEmailId == "" {
+			d.FromEmailId = f.DefaultFrom
+		}
+		if d.MessageID == "" {
+			d.MessageID = f.DefaultMessageID
+		}
 	}
 	return out
 }
@@ -145,12 +184,43 @@ func Group(events []mailstatus.Event, logType string, zone *time.Location) []Mes
 // noSubject is the subject reported for a mail that has none.
 const noSubject = "No Subject"
 
+// defaultDescriptions is the status_description for a status when Postfix
+// logged no reason text.
+var defaultDescriptions = map[string]string{
+	StatusDelivered: "Mail delivered successfully",
+	StatusDeferred:  "Delivery deferred, no reason logged",
+	StatusBounced:   "Delivery failed, no reason logged",
+	StatusExpired:   "Delivery time expired, no reason logged",
+}
+
+// safeText makes logged or MIME-decoded text safe to publish: valid UTF-8
+// (bad bytes become U+FFFD, and one left at the end by Postfix's length
+// limit is dropped), control characters such as CR, LF, TAB and NUL turned
+// into spaces, runs of white space collapsed, and no leading or trailing
+// space.
+func safeText(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	return strings.TrimSpace(strings.TrimRight(s, "\uFFFD"))
+}
+
 // newDetails returns the LogDetails for the first event of a group, with
 // empty recipient lists for Group to fill.
 func newDetails(e mailstatus.Event, logType string, zone *time.Location) LogDetails {
-	subject := e.Subject
+	subject := safeText(e.Subject)
 	if subject == "" {
 		subject = noSubject
+	}
+	status := messageStatus(e)
+	description := safeText(e.Remarks)
+	if description == "" {
+		description = defaultDescriptions[status]
 	}
 	queued := e.QueuedAt
 	if queued.IsZero() {
@@ -163,8 +233,8 @@ func newDetails(e mailstatus.Event, logType string, zone *time.Location) LogDeta
 		ToEmailIds:        []string{},
 		EmailDomains:      []string{},
 		Type:              logType,
-		Status:            messageStatus(e),
-		StatusDescription: e.Remarks,
+		Status:            status,
+		StatusDescription: description,
 		Subject:           subject,
 		EmailTimeStamp:    formatTime(queued, zone),
 		MetaData: map[string]any{

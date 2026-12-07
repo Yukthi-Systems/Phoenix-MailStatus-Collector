@@ -39,6 +39,8 @@ type Config struct {
 	LogType            string         // LogDetails.Type
 	TimeZone           *time.Location // zone of the message timestamps
 	RabbitMQHeaderType string         // AMQP header "type", which the log consumer routes on
+	DefaultFrom        string         // from_email_id when the sender is unknown or the null sender <>
+	DefaultMessageID   string         // message_id when the mail has no Message-ID header
 
 	// StateFile holds the journal position and in-flight messages.
 	// Required for following the journal.
@@ -89,6 +91,8 @@ func Load() (Config, error) {
 		RabbitMQRoutingKey: str("MAILSTATUS_RABBITMQ_ROUTING_KEY", ""),
 		LogType:            str("MAILSTATUS_LOG_TYPE", "Outgoing"),
 		RabbitMQHeaderType: str("MAILSTATUS_RABBITMQ_HEADER_TYPE", "fuglu"),
+		DefaultFrom:        str("MAILSTATUS_DEFAULT_FROM", "invalid@mailservice25.com"),
+		DefaultMessageID:   str("MAILSTATUS_DEFAULT_MESSAGE_ID", "no-message-id@mailservice25.com"),
 		StateFile:          str("MAILSTATUS_STATE_FILE", ""),
 		Node:               str("MAILSTATUS_NODE", hostname),
 		ReferenceHeader:    str("MAILSTATUS_REFERENCE_HEADER", "X-YSPL-ID"),

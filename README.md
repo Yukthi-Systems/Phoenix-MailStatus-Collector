@@ -196,15 +196,15 @@ One message per mail and outcome. Example body:
 
 | Field | Value |
 |---|---|
-| `euid` | Value of the reference header (`MAILSTATUS_REFERENCE_HEADER`). Empty if the mail has none. |
-| `message_id` | `Message-ID` header without `<>`. Empty when the mail has none. |
-| `from_email_id` | Envelope sender |
+| `euid` | Value of the reference header (`MAILSTATUS_REFERENCE_HEADER`). Mail without it is **not published**: a warning `not published: no euid` is logged instead, with `queue_id`, `message_id`, `from`, `to`, `subject`, `status` and `status_description`, to trace it later. |
+| `message_id` | `Message-ID` header without `<>`; `MAILSTATUS_DEFAULT_MESSAGE_ID` when the mail has none |
+| `from_email_id` | Envelope sender; `MAILSTATUS_DEFAULT_FROM` when it is unknown or the null sender `<>` (not added to `email_domains`) |
 | `to_email_ids` | Recipients with this outcome: `orig_to` if Postfix rewrote the address, else `to` |
 | `email_domains` | Recipient domains and the sender's, lower case, sorted, unique |
 | `type` | `MAILSTATUS_LOG_TYPE` (default `Outgoing`) |
 | `status` | `Delivered`, `Deferred`, `Bounced` or `Expired` (see below) |
-| `status_description` | `Mail delivered successfully`, or Postfix's reason text |
-| `subject` | `Subject` header, MIME-decoded; `No Subject` when absent. Postfix logs at most ~190 characters. |
+| `status_description` | `Mail delivered successfully`, or Postfix's reason text; a fixed `... no reason logged` text when Postfix logged none |
+| `subject` | `Subject` header, MIME-decoded and made safe (valid UTF-8, control characters and line breaks turned into spaces, white space collapsed); `No Subject` when absent or blank. Postfix logs at most ~190 characters. |
 | `log_timestamp` | When Postfix logged the newest result in this message (RFC 3339 with offset, in `MAILSTATUS_TIME_ZONE`) |
 | `email_timestamp` | When this server first logged the mail (same format) |
 | `meta_data.queue_id` | Postfix queue ID of the delivering hop (unique per server only) |
@@ -312,8 +312,10 @@ All settings are environment variables, normally in
 | `MAILSTATUS_RABBITMQ_HEADER_TYPE` | `fuglu` | AMQP header `type`, for consumers that route on it. Empty: no header. |
 | `MAILSTATUS_LOG_TYPE` | `Outgoing` | Value of `type` in the body |
 | `MAILSTATUS_TIME_ZONE` | `Asia/Kolkata` | Zone of the timestamps; `UTC` for `+00:00` |
-| `MAILSTATUS_REFERENCE_HEADER` | `X-YSPL-ID` | Header that fills `euid`. Must match `header_checks`. |
+| `MAILSTATUS_REFERENCE_HEADER` | `X-YSPL-ID` | Header that fills `euid`. Must match `header_checks`. Mail without it is not published. |
 | `MAILSTATUS_INTERNAL_RELAYS` | — | Comma-separated host names of [content filters](#content-filters-mailstatus_internal_relays) |
+| `MAILSTATUS_DEFAULT_MESSAGE_ID` | `no-message-id@mailservice25.com` | `message_id` when the mail has no `Message-ID` header |
+| `MAILSTATUS_DEFAULT_FROM` | `invalid@mailservice25.com` | `from_email_id` when the sender is unknown or the null sender `<>` |
 | `MAILSTATUS_SUCCESS_CODE` | `255` | `error_code` for `Delivered` (the env template sets `250`) |
 | `MAILSTATUS_NODE` | hostname | Name of this server; part of every event ID. **Unique per server; never change it.** |
 | `MAILSTATUS_STATE_FILE` | — (unit and image set it) | Journal position and in-flight mail. Required to follow the journal. |

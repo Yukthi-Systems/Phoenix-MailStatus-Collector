@@ -48,7 +48,7 @@ func TestGroupMergesRecipientsWithTheSameOutcome(t *testing.T) {
 		event("u1", "a@Gmail.com", mailstatus.Success, "ok", 0),
 		event("u2", "b@corp.com", mailstatus.Success, "ok", 2*time.Second),
 		event("u3", "c@gmail.com", mailstatus.Success, "ok", time.Second),
-	}, "mail_status", nil)
+	}, Format{Type: "mail_status"})
 
 	if len(msgs) != 1 {
 		t.Fatalf("got %d messages, want 1: %+v", len(msgs), msgs)
@@ -83,7 +83,7 @@ func TestGroupKeepsDifferentOutcomesAndMailsApart(t *testing.T) {
 		event("u2", "b@x.com", mailstatus.Deferred, "try later", 0),
 		event("u3", "c@x.com", mailstatus.Deferred, "greylisted", 0),
 		other,
-	}, "t", nil)
+	}, Format{Type: "t"})
 	if len(msgs) != 4 {
 		t.Fatalf("got %d messages, want 4: %+v", len(msgs), msgs)
 	}
@@ -94,7 +94,7 @@ func TestGroupListsARepeatedRecipientOnceAndKeepsItsEvents(t *testing.T) {
 	msgs := Group([]mailstatus.Event{
 		event("u1", "sales@x.com", mailstatus.Success, "ok", 0),
 		event("u2", "sales@x.com", mailstatus.Success, "ok", 0),
-	}, "t", nil)
+	}, Format{Type: "t"})
 	d := msgs[0].Details
 	if len(d.ToEmailIds) != 1 || len(d.MetaData["event_uids"].(map[string]string)) != 2 {
 		t.Errorf("details = %+v", d)
@@ -114,7 +114,7 @@ func TestStatusValues(t *testing.T) {
 		{expired, StatusExpired},
 	}
 	for _, tt := range tests {
-		if got := Group([]mailstatus.Event{tt.event}, "Outgoing", nil)[0].Details.Status; got != tt.want {
+		if got := Group([]mailstatus.Event{tt.event}, Format{Type: "Outgoing"})[0].Details.Status; got != tt.want {
 			t.Errorf("%s (expired=%v): got %q, want %q", tt.event.Status, tt.event.Expired, got, tt.want)
 		}
 	}
@@ -125,7 +125,7 @@ func TestTimesInTheConfiguredZone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := Group([]mailstatus.Event{event("u1", "a@x.com", mailstatus.Success, "ok", 0)}, "t", ist)[0].Details
+	d := Group([]mailstatus.Event{event("u1", "a@x.com", mailstatus.Success, "ok", 0)}, Format{Type: "t", TimeZone: ist})[0].Details
 	if d.LogTimestamp != "2026-11-07T15:30:00+05:30" || d.EmailTimeStamp != "2026-11-07T15:29:00+05:30" {
 		t.Errorf("timestamps %q, %q: want +05:30 like Fuglu", d.LogTimestamp, d.EmailTimeStamp)
 	}
@@ -134,7 +134,7 @@ func TestTimesInTheConfiguredZone(t *testing.T) {
 func TestMissingSubjectAndQueueTime(t *testing.T) {
 	e := event("u1", "a@x.com", mailstatus.Success, "ok", 0)
 	e.Subject, e.QueuedAt = "", time.Time{}
-	d := Group([]mailstatus.Event{e}, "t", nil)[0].Details
+	d := Group([]mailstatus.Event{e}, Format{Type: "t"})[0].Details
 	if d.Subject != "No Subject" {
 		t.Errorf("Subject = %q, want the No Subject placeholder", d.Subject)
 	}
@@ -143,15 +143,115 @@ func TestMissingSubjectAndQueueTime(t *testing.T) {
 	}
 }
 
+func TestMissingSenderUsesDefaultFrom(t *testing.T) {
+	e := event("u1", "a@x.com", mailstatus.Failure, "bounced", 0)
+	e.From = "" // null sender <> or sender never logged
+	d := Group([]mailstatus.Event{e}, Format{Type: "t", DefaultFrom: "invalid@mailservice25.com"})[0].Details
+	if d.FromEmailId != "invalid@mailservice25.com" {
+		t.Errorf("FromEmailId = %q, want the default", d.FromEmailId)
+	}
+	if want := []string{"x.com"}; !slices.Equal(d.EmailDomains, want) {
+		t.Errorf("EmailDomains = %v, want %v (placeholder domain left out)", d.EmailDomains, want)
+	}
+
+	d = Group([]mailstatus.Event{event("u1", "a@x.com", mailstatus.Success, "ok", 0)}, Format{Type: "t", DefaultFrom: "invalid@mailservice25.com"})[0].Details
+	if d.FromEmailId != "app@example.in" {
+		t.Errorf("FromEmailId = %q, want the real sender", d.FromEmailId)
+	}
+}
+
+func TestSafeText(t *testing.T) {
+	for in, want := range map[string]string{
+		"Invoice":                    "Invoice",
+		"  Line one\r\n\tline two  ": "Line one line two",
+		"tab\x00nul\x07bell":         "tab nul bell",
+		"caf\xc3\xa9 menu":           "café menu",
+		"bad \xff byte":              "bad \uFFFD byte",
+		"cut at limit \xe0\xb0":      "cut at limit", // multi-byte character cut off
+		"తెలుగు subject":             "తెలుగు subject",
+		" \r\n ":                     "",
+	} {
+		if got := safeText(in); got != want {
+			t.Errorf("safeText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestBlankSubjectAndDescriptionGetDefaults(t *testing.T) {
+	e := event("u1", "a@x.com", mailstatus.Deferred, " \r\n", 0)
+	e.Subject = "\t \r\n"
+	d := Group([]mailstatus.Event{e}, Format{Type: "t"})[0].Details
+	if d.Subject != "No Subject" {
+		t.Errorf("Subject = %q, want No Subject", d.Subject)
+	}
+	if d.StatusDescription != "Delivery deferred, no reason logged" {
+		t.Errorf("StatusDescription = %q", d.StatusDescription)
+	}
+}
+
+func TestEventsWithoutEUIDAreSkipped(t *testing.T) {
+	keep := event("u1", "a@x.com", mailstatus.Success, "ok", 0)
+	skip := event("u2", "b@y.com", mailstatus.Success, "ok", 0)
+	skip.ReferenceID, skip.QueueID = "", "BBB222"
+	msgs := Group([]mailstatus.Event{skip, keep}, Format{Type: "t"})
+	if len(msgs) != 1 || msgs[0].Details.EUID != "YSPL-1" {
+		t.Fatalf("got %+v, want only the event with an euid", msgs)
+	}
+	if got := Group([]mailstatus.Event{skip}, Format{Type: "t"}); len(got) != 0 {
+		t.Errorf("got %d messages for an event without euid, want 0", len(got))
+	}
+}
+
+func TestUnreferencedEventsAreLogged(t *testing.T) {
+	keep := event("u1", "a@x.com", mailstatus.Success, "ok", 0)
+	skip1 := event("u2", "b@y.com", mailstatus.Failure, "550 no such user", 0)
+	skip2 := event("u3", "c@y.com", mailstatus.Failure, "550 no such user", 0)
+	for _, e := range []*mailstatus.Event{&skip1, &skip2} {
+		e.ReferenceID, e.QueueID, e.Subject, e.From = "", "BBB222", "Hello\r\nthere", "app@example.in"
+	}
+	var buf strings.Builder
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	LogUnreferenced(log, []mailstatus.Event{keep, skip1, skip2}, Format{Type: "t"})
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("got %d log lines, want 1 (one mail, one outcome): %s", len(lines), buf.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["level"] != "WARN" || got["msg"] != "not published: no euid" || got["queue_id"] != "BBB222" ||
+		got["from"] != "app@example.in" || got["subject"] != "Hello there" || got["message_id"] != "m1@app" ||
+		got["status"] != "Bounced" || got["status_description"] != "550 no such user" {
+		t.Errorf("log line = %s", lines[0])
+	}
+	if to, _ := got["to"].([]any); len(to) != 2 || to[0] != "b@y.com" || to[1] != "c@y.com" {
+		t.Errorf("to = %v", got["to"])
+	}
+}
+
+func TestMissingMessageIDUsesDefault(t *testing.T) {
+	e := event("u1", "a@x.com", mailstatus.Success, "ok", 0)
+	e.MessageID = ""
+	f := Format{Type: "t", DefaultMessageID: "no-message-id@mailservice25.com"}
+	if d := Group([]mailstatus.Event{e}, f)[0].Details; d.MessageID != "no-message-id@mailservice25.com" {
+		t.Errorf("MessageID = %q, want the default", d.MessageID)
+	}
+	if d := Group([]mailstatus.Event{event("u1", "a@x.com", mailstatus.Success, "ok", 0)}, f)[0].Details; d.MessageID != "m1@app" {
+		t.Errorf("MessageID = %q, want the real one", d.MessageID)
+	}
+}
+
 func TestMessageIDIsStableAcrossRetries(t *testing.T) {
 	events := []mailstatus.Event{event("u1", "a@x.com", mailstatus.Success, "ok", 0)}
-	if a, b := Group(events, "t", nil)[0].ID, Group(events, "t", nil)[0].ID; a != b || a == "" {
+	if a, b := Group(events, Format{Type: "t"})[0].ID, Group(events, Format{Type: "t"})[0].ID; a != b || a == "" {
 		t.Errorf("IDs %q and %q", a, b)
 	}
 }
 
 func TestBodyMatchesTheContract(t *testing.T) {
-	body, err := json.Marshal(Group([]mailstatus.Event{event("u1", "a@x.com", mailstatus.Success, "ok", 0)}, "t", nil)[0].Details)
+	body, err := json.Marshal(Group([]mailstatus.Event{event("u1", "a@x.com", mailstatus.Success, "ok", 0)}, Format{Type: "t"})[0].Details)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +347,7 @@ func TestPublishAgainstBroker(t *testing.T) {
 	}
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	p, err := Open(Options{URL: url, RoutingKey: q.Name, Type: "mail_status", HeaderType: "fuglu", AppID: "test", Log: log})
+	p, err := Open(Options{URL: url, RoutingKey: q.Name, Format: Format{Type: "mail_status"}, HeaderType: "fuglu", AppID: "test", Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +393,7 @@ func TestGroupKeepsEachRecipientsMXResponse(t *testing.T) {
 	a.Relay, a.DSN, a.Response = "gmail-smtp-in.l.google.com[74.125.131.27]:25", "2.0.0", "250 2.0.0 OK - gsmtp"
 	b := event("u2", "b@outlook.com", mailstatus.Success, "ok", time.Second)
 	b.Relay, b.DSN, b.Response = "outlook-com.olc.protection.outlook.com[52.101.103.161]:25", "2.6.0", "250 2.6.0 Queued mail for delivery"
-	msgs := Group([]mailstatus.Event{a, b}, "t", nil)
+	msgs := Group([]mailstatus.Event{a, b}, Format{Type: "t"})
 	if len(msgs) != 1 {
 		t.Fatalf("got %d messages", len(msgs))
 	}

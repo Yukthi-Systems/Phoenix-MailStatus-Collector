@@ -106,13 +106,19 @@ func collect(ctx context.Context, cfg config.Config, log *slog.Logger, fromStdin
 		InternalRelays: cfg.InternalRelays,
 	}, log)
 
+	format := rabbitmq.Format{
+		Type:             cfg.LogType,
+		TimeZone:         cfg.TimeZone,
+		DefaultFrom:      cfg.DefaultFrom,
+		DefaultMessageID: cfg.DefaultMessageID,
+	}
 	var (
 		out    sink.Sink
 		pos    journal.Position
 		output []any // log attributes saying where results go
 	)
 	if dryRun {
-		out = printSink{enc: json.NewEncoder(os.Stdout), logType: cfg.LogType, zone: cfg.TimeZone}
+		out = printSink{enc: json.NewEncoder(os.Stdout), format: format, log: log}
 		output = []any{"output", "stdout"}
 	} else {
 		if cfg.RabbitMQURL == "" {
@@ -139,8 +145,7 @@ func collect(ctx context.Context, cfg config.Config, log *slog.Logger, fromStdin
 			URL:        cfg.RabbitMQURL,
 			Exchange:   cfg.RabbitMQExchange,
 			RoutingKey: cfg.RabbitMQRoutingKey,
-			Type:       cfg.LogType,
-			TimeZone:   cfg.TimeZone,
+			Format:     format,
 			HeaderType: cfg.RabbitMQHeaderType,
 			AppID:      "mailstatus-collector@" + cfg.Node,
 			Log:        log,
@@ -299,15 +304,15 @@ func (t teeHandler) WithGroup(name string) slog.Handler {
 // printSink implements sink.Sink for -dry-run: it writes the message bodies
 // that would be published, one JSON object per line.
 type printSink struct {
-	enc     *json.Encoder
-	logType string
-	zone    *time.Location
+	enc    *json.Encoder
+	format rabbitmq.Format
+	log    *slog.Logger
 }
 
 // Commit prints the batch. A closed stdout (e.g. piped into `head`) ends the
 // output quietly instead of failing.
 func (p printSink) Commit(_ context.Context, b *sink.Batch) (int64, error) {
-	for _, m := range rabbitmq.Group(b.Events, p.logType, p.zone) {
+	for _, m := range rabbitmq.Group(b.Events, p.format) {
 		if err := p.enc.Encode(m.Details); err != nil {
 			if errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.EPIPE) {
 				return 0, nil
@@ -315,5 +320,6 @@ func (p printSink) Commit(_ context.Context, b *sink.Batch) (int64, error) {
 			return 0, err
 		}
 	}
+	rabbitmq.LogUnreferenced(p.log, b.Events, p.format)
 	return int64(len(b.Events)), nil
 }
