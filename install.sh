@@ -39,7 +39,10 @@ warn() { printf 'WARNING: %s\n' "$*" >&2; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 # ------------------------------------------------------------------ checks
-[ -x "bin/$BINARY" ] || die "bin/$BINARY not found: run this from the extracted bundle"
+# GitHub release bundles have the binary at the top, "make dist" bundles in bin/.
+SRC=$BINARY
+[ -f "$SRC" ] || SRC=bin/$BINARY
+[ -x "$SRC" ] || die "$BINARY binary not found: run this from the extracted bundle"
 if [ -z "$DESTDIR" ]; then
 	[ "$(id -u)" -eq 0 ] || die "run as root (sudo ./install.sh)"
 	command -v systemctl >/dev/null || die "systemd is required"
@@ -54,11 +57,11 @@ aarch64 | arm64) want=aarch64 ;;
 *) want=unknown ;;
 esac
 if command -v file >/dev/null && [ "$want" != unknown ] &&
-	! file "bin/$BINARY" | grep -qi -- "$want"; then
-	die "bin/$BINARY was built for another CPU than this server ($(uname -m)); build with GOARCH"
+	! file "$SRC" | grep -qi -- "$want"; then
+	die "$SRC was built for another CPU than this server ($(uname -m)); build with GOARCH"
 fi
 
-new_version=$("bin/$BINARY" -version | awk '{print $2}')
+new_version=$("./$SRC" -version | awk '{print $2}')
 old_version=$("$DESTDIR$PREFIX/bin/$BINARY" -version 2>/dev/null | awk '{print $2}' || true)
 if [ -n "$old_version" ]; then
 	say "upgrading $BINARY $old_version -> $new_version"
@@ -80,7 +83,7 @@ fi
 # ------------------------------------------------------------------ files
 # install(1) writes a new file and renames it into place, so this works while
 # the old binary is running ("Text file busy" only affects writing in place).
-install -D -m 0755 "bin/$BINARY" "$DESTDIR$PREFIX/bin/$BINARY"
+install -D -m 0755 "$SRC" "$DESTDIR$PREFIX/bin/$BINARY"
 install -D -m 0644 "deploy/$BINARY.service" "$DESTDIR/etc/systemd/system/$BINARY.service"
 docdir="$DESTDIR$PREFIX/share/doc/$BINARY"
 for doc in README.md LICENSE docs/INSTALL.md docs/BENCHMARK.md; do

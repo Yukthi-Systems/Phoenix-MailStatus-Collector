@@ -1,0 +1,108 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+#
+# Release build, run by .github/workflows/release.yml when a v* tag is pushed.
+# Try it locally, without publishing: make snapshot
+version: 2
+
+project_name: mailstatus-collector
+
+before:
+  hooks:
+    # The packages install to /usr, the bundle (install.sh) to /usr/local.
+    - make package-unit
+
+builds:
+  - main: ./cmd/mailstatus-collector
+    binary: mailstatus-collector
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}" # reproducible builds
+    # Linux only: the collector reads the systemd journal.
+    goos: [linux]
+    goarch: [amd64, arm64]
+
+archives:
+  # Same name and top directory as "make dist"; docs/INSTALL.md uses them.
+  - name_template: "{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}"
+    wrap_in_directory: true
+    formats: [tar.gz]
+    files:
+      - install.sh
+      - README.md
+      - CHANGELOG.md
+      - LICENSE
+      - docs/*.md
+      - deploy/env.example
+      - deploy/mailstatus-collector.service
+      - deploy/postfix/*
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+nfpms:
+  - package_name: mailstatus-collector
+    file_name_template: "{{ .ConventionalFileName }}"
+    vendor: Yukthi Systems Private Limited
+    maintainer: Yukthi Systems <connect@yukthi.com>
+    homepage: https://github.com/Yukthi-Systems/Phoenix-MailStatus-Collector
+    description: Turn Postfix delivery logs into a reliable stream of RabbitMQ events.
+    license: GPL-3.0-only
+    section: mail
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    contents:
+      - src: bin/package/mailstatus-collector.service
+        dst: /usr/lib/systemd/system/mailstatus-collector.service
+        file_info:
+          mode: 0644
+      # noreplace: an upgrade keeps the edited file (a conffile on Debian).
+      # 0600: it holds the broker password.
+      - src: deploy/env.example
+        dst: /etc/mailstatus-collector/env
+        type: config|noreplace
+        file_info:
+          mode: 0600
+      - src: LICENSE
+        dst: /usr/share/doc/mailstatus-collector/copyright
+        file_info:
+          mode: 0644
+      - src: README.md
+        dst: /usr/share/doc/mailstatus-collector/README.md
+        file_info:
+          mode: 0644
+      - src: docs/*.md
+        dst: /usr/share/doc/mailstatus-collector/
+        file_info:
+          mode: 0644
+      - src: deploy/env.example
+        dst: /usr/share/doc/mailstatus-collector/env.example
+        file_info:
+          mode: 0644
+      - src: deploy/postfix/*
+        dst: /usr/share/doc/mailstatus-collector/postfix/
+        file_info:
+          mode: 0644
+    scripts:
+      postinstall: deploy/packaging/postinstall.sh
+      preremove: deploy/packaging/preremove.sh
+      postremove: deploy/packaging/postremove.sh
+    overrides:
+      deb:
+        dependencies: [passwd, systemd] # useradd, journalctl
+      rpm:
+        dependencies: [shadow-utils, systemd] # useradd, journalctl
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - '^(docs|test|chore|ci)(\(.+\))?!?:'
+      - '^Merge '
+
+release:
+  prerelease: auto # v1.0.0-rc.1 is not marked as "latest"

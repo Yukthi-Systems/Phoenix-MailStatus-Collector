@@ -24,10 +24,13 @@ replace them with yours.
 
 ## Step 0: Copy the bundle, check prerequisites
 
-On **your machine**:
+On **your machine**, download the bundle for the server's CPU and
+`checksums.txt` from the [Releases](https://github.com/Yukthi-Systems/Phoenix-MailStatus-Collector/releases)
+page into one directory, then check and copy it:
 
 ```bash
-scp dist/mailstatus-collector-1.0.0-linux-amd64.tar.gz root@mx1.example.net:/root/
+sha256sum --ignore-missing -c checksums.txt
+scp mailstatus-collector-1.0.0-linux-amd64.tar.gz root@mx1.example.net:/root/
 ```
 
 On the **server**:
@@ -35,7 +38,6 @@ On the **server**:
 ```bash
 cd /root && tar xzf mailstatus-collector-1.0.0-linux-amd64.tar.gz
 cd /root/mailstatus-collector-1.0.0-linux-amd64
-sha256sum -c SHA256SUMS
 
 systemctl list-units --all 'postfix*'
 journalctl -t postfix/smtp -n 3 --no-pager
@@ -44,7 +46,7 @@ journalctl -t postfix/smtp -n 3 --no-pager
 All remaining steps run from `/root/mailstatus-collector-1.0.0-linux-amd64`.
 
 **Expected:**
-- `bin/mailstatus-collector: OK`.
+- `mailstatus-collector-1.0.0-linux-amd64.tar.gz: OK`.
 - Postfix is `active (running)`. Note the unit name: `postfix.service`
   (Debian 13) or `postfix@-.service` (older releases). Step 1c needs it.
 - Postfix log lines are shown, so Postfix logs to the journal.
@@ -164,7 +166,7 @@ server to the broker.
 sudo ./install.sh
 ```
 
-It checks the bundle's checksum and CPU type, creates the
+It checks the CPU type, creates the
 `mailstatus-collector` system user (the unit adds it to the `systemd-journal`
 group, so it can read the journal), and installs:
 
@@ -341,6 +343,20 @@ sudo ./install.sh        # keeps /etc/mailstatus-collector/env, restarts the ser
 ```
 
 Release notes: [CHANGELOG.md](../CHANGELOG.md).
+
+### Moving from install.sh
+
+The deb and rpm packages install to `/usr/bin` and `/usr/lib/systemd/system`.
+The files from `install.sh` would take precedence over them, so remove those
+first. Settings, state and logs stay in place:
+
+```bash
+systemctl disable --now mailstatus-collector
+rm /etc/systemd/system/mailstatus-collector.service /usr/local/bin/mailstatus-collector
+rm -r /usr/local/share/doc/mailstatus-collector
+apt install ./mailstatus-collector_<new version>_amd64.deb   # keep your version of the env file if asked
+systemctl enable --now mailstatus-collector
+```
 
 ---
 

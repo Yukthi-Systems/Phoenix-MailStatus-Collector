@@ -73,6 +73,21 @@ Fixes #123
 
 Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`.
 
+## Releasing (maintainers)
+
+1. In [CHANGELOG.md](CHANGELOG.md), move the *Unreleased* entries under the new
+   version and date, and merge that to `main`.
+2. Tag it with a [semantic version](https://semver.org/) and push the tag:
+
+   ```bash
+   git tag -a v1.2.3 -m "v1.2.3"
+   git push origin v1.2.3
+   ```
+
+The [release workflow](.github/workflows/release.yml) then tests, builds and
+publishes the release. A tag like `v1.2.3-rc.1` becomes a pre-release. To try
+the build without publishing: `make snapshot`.
+
 ## Coding guidelines
 
 - Format with `gofmt`; `go vet` must be clean.

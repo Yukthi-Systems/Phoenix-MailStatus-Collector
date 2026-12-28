@@ -132,8 +132,8 @@ stateDiagram-v2
 ### Option 1: release bundle with systemd (recommended)
 
 ```bash
-make dist VERSION=1.0.0                      # or download a release bundle
-tar xzf dist/mailstatus-collector-1.0.0-linux-amd64.tar.gz
+# Download the bundle for your CPU (amd64 or arm64) from the Releases page, then:
+tar xzf mailstatus-collector-1.0.0-linux-amd64.tar.gz
 cd mailstatus-collector-1.0.0-linux-amd64
 sudo ./install.sh                            # binary, systemd unit, /etc/mailstatus-collector/env
 sudo vi /etc/mailstatus-collector/env        # RabbitMQ URL and routing key
@@ -143,7 +143,20 @@ sudo systemctl enable --now mailstatus-collector
 **[docs/INSTALL.md](docs/INSTALL.md)** is the full step-by-step guide, with
 the Postfix changes and a check after each step.
 
-### Option 2: build from source
+### Option 2: deb or rpm package
+
+Download the package for your CPU from the [Releases](https://github.com/Yukthi-Systems/Phoenix-MailStatus-Collector/releases) page:
+
+```bash
+sudo apt install ./mailstatus-collector_1.0.0_amd64.deb        # Debian, Ubuntu
+sudo dnf install ./mailstatus-collector-1.0.0-1.x86_64.rpm     # Fedora, RHEL
+```
+
+Then edit `/etc/mailstatus-collector/env` and start the service as above. Don't
+mix this with `install.sh` on one server
+([moving from install.sh](docs/INSTALL.md#moving-from-installsh)).
+
+### Option 3: build from source
 
 ```bash
 git clone https://github.com/Yukthi-Systems/Phoenix-MailStatus-Collector.git
@@ -397,7 +410,7 @@ More: [docs/INSTALL.md](docs/INSTALL.md) (installation and troubleshooting) and
 │   ├── sink/                   Batch and the Sink interface
 │   ├── statefile/              atomic local state file
 │   └── tracker/                per-queue-ID state machine → events
-├── deploy/                     systemd unit, env template, Postfix/journald config
+├── deploy/                     systemd unit, env template, Postfix/journald config, package scripts
 ├── docs/                       installation guide, benchmark
 ├── scripts/gen-journal.py      synthetic load generator for benchmarks
 └── testdata/                   sample `journalctl -o json` export
@@ -411,7 +424,8 @@ are not a public API and may change between releases.
 make help                 # list targets
 make lint test            # gofmt, go vet, unit tests with -race (no broker needed)
 make cover                # coverage report
-make dist VERSION=1.0.0   # release bundle in dist/
+make dist VERSION=1.0.0   # local bundle in dist/
+make snapshot             # all release files, unpublished (needs goreleaser; empties dist/)
 
 # integration tests against a throw-away broker
 MAILSTATUS_TEST_RABBITMQ_URL=amqp://guest:guest@127.0.0.1:5672/ make test-integration

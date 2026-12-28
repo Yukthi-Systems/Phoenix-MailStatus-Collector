@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `internal/sink` package with the `Batch` type and the `Sink` interface.
 - Community files: contributing guide, code of conduct, security policy,
   issue and pull request templates.
+- Release automation: pushing a `v*` tag publishes Linux amd64 and arm64
+  bundles, deb and rpm packages and `checksums.txt` on GitHub.
 
 ### Changed
 
