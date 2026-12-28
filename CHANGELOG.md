@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-28
+
 ### Added
 
 - First public, open-source release under the GNU GPL v3.0.
@@ -35,4 +37,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Internal releases, before the project was open-sourced.
 
-[Unreleased]: https://github.com/Yukthi-Systems/Phoenix-MailStatus-Collector/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/Yukthi-Systems/Phoenix-MailStatus-Collector/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/Yukthi-Systems/Phoenix-MailStatus-Collector/releases/tag/v2.0.0

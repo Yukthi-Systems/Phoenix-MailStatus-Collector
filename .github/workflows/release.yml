@@ -29,3 +29,5 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Release the pushed tag, even if the commit has others (v1.0.0-rc.1).
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
